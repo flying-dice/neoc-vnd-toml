@@ -38,19 +38,23 @@ fn place(text: &str, offset: usize) -> (u32, u32) {
     (u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(column).unwrap_or(u32::MAX))
 }
 
-/// A TOML value as plain data: a date or time is its text.
-fn plain(value: ::toml::Value) -> serde_json::Value {
-    use serde_json::Value as Json;
-    match value {
-        ::toml::Value::String(text) => Json::String(text),
-        ::toml::Value::Integer(number) => Json::from(number),
-        // `nan` and `inf` have no place in plain data: they are left out, as JSON leaves them out
-        ::toml::Value::Float(number) => Json::from(number),
-        ::toml::Value::Boolean(flag) => Json::Bool(flag),
-        ::toml::Value::Datetime(datetime) => Json::String(datetime.to_string()),
-        ::toml::Value::Array(items) => Json::Array(items.into_iter().map(plain).collect()),
-        ::toml::Value::Table(entries) => {
-            Json::Object(entries.into_iter().map(|(key, item)| (key, plain(item))).collect())
+/// The plain-data representation of a TOML value.
+struct Plain<'a>(&'a ::toml::Value);
+
+impl serde::Serialize for Plain<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use ::toml::Value;
+        match self.0 {
+            Value::String(text) => serializer.serialize_str(text),
+            Value::Integer(number) => serializer.serialize_i64(*number),
+            Value::Float(number) if number.is_finite() => serializer.serialize_f64(*number),
+            Value::Float(_) => serializer.serialize_unit(),
+            Value::Boolean(flag) => serializer.serialize_bool(*flag),
+            Value::Datetime(datetime) => serializer.collect_str(datetime),
+            Value::Array(items) => serializer.collect_seq(items.iter().map(Plain)),
+            Value::Table(entries) => {
+                serializer.collect_map(entries.iter().map(|(key, item)| (key, Plain(item))))
+            }
         }
     }
 }
@@ -59,10 +63,12 @@ fn plain(value: ::toml::Value) -> serde_json::Value {
 pub mod toml {
     use std::collections::BTreeMap;
 
-    use mlua_ir::{LuaError, Unknown};
+    use mlua::{Lua, Value};
+    use mlua_ir::ir::Ty;
+    use mlua_ir::{IntoLuaRet, LuaError, Registry, Shape, Unknown};
     use serde::Serialize;
 
-    use super::{place, plain};
+    use super::{Plain, place};
     use neoc_vm_std::io::io::{Reader, Writer};
 
     mlua_ir::unknown_reason!(
@@ -73,6 +79,25 @@ pub mod toml {
         /// Why a value to encode has no declared shape.
         PlainData = "any plain data a script built (tables, strings, numbers, booleans): a TOML document holds whatever it is given"
     );
+
+    /// A decoded TOML document.
+    pub struct Document(::toml::Table);
+
+    impl Shape for Document {
+        fn shape(registry: &mut Registry) -> Ty {
+            BTreeMap::<String, Unknown<TomlText>>::shape(registry)
+        }
+    }
+
+    impl IntoLuaRet for Document {
+        fn into_lua_ret(self, lua: &Lua, _: &'static str) -> mlua::Result<Value> {
+            let table = lua.create_table_with_capacity(0, self.0.len())?;
+            for (key, item) in self.0 {
+                table.raw_set(key, mlua_ir::to_serde(&Plain(&item), lua)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+    }
 
     /// Why a text is not TOML.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, LuaError)]
@@ -171,7 +196,7 @@ pub mod toml {
     /// local doc = assert(toml.decode(io.from_string('name = "demo"\n')))
     /// assert(doc.name == "demo")
     /// ```
-    pub fn decode(reader: Reader) -> Result<BTreeMap<String, Unknown<TomlText>>, ReadError> {
+    pub fn decode(reader: Reader) -> Result<Document, ReadError> {
         let bytes = reader.remaining().map_err(|error| ReadError::Io { reason: error.to_string() })?;
         let text = String::from_utf8(bytes).map_err(|error| ReadError::InvalidUtf8 {
             offset: u32::try_from(error.utf8_error().valid_up_to()).unwrap_or(u32::MAX),
@@ -189,12 +214,12 @@ pub mod toml {
     /// local _, err = toml.decode_string("key = [unclosed")
     /// assert(err ~= nil and err.kind == "syntax" and err.line == 1)
     /// ```
-    pub fn decode_string(text: String) -> Result<BTreeMap<String, Unknown<TomlText>>, DecodeError> {
+    pub fn decode_string(text: String) -> Result<Document, DecodeError> {
         let document: ::toml::Table = ::toml::from_str(&text).map_err(|error| {
             let (line, column) = place(&text, error.span().map_or(0, |span| span.start));
             DecodeError::Syntax { line, column, reason: error.message().to_owned() }
         })?;
-        Ok(document.into_iter().map(|(key, value)| (key, Unknown::new(plain(value)))).collect())
+        Ok(Document(document))
     }
 
     fn document(value: BTreeMap<String, Unknown<PlainData>>) -> serde_json::Value {
@@ -267,6 +292,18 @@ mod tests {
     fn an_empty_text_is_an_empty_document() {
         let ok: bool =
             eval(r#"local doc, err = toml.decode_string(""); return err == nil and next(doc) == nil"#);
+        assert!(ok);
+    }
+
+    #[test]
+    fn non_finite_values_are_nil_at_each_level() {
+        let ok: bool = eval(
+            r#"
+            local doc = assert(toml.decode_string("x = nan\nlist = [1, inf, 3]\n[nested]\ny = -inf"))
+            return doc.x == nil and doc.list[1] == 1 and doc.list[2] == nil and doc.list[3] == 3
+                and doc.nested.y == nil
+            "#,
+        );
         assert!(ok);
     }
 
