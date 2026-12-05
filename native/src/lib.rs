@@ -67,6 +67,42 @@ const MAX_DEPTH: usize = 128;
 /// work (and the output) instead of hanging the host.
 const MAX_VALUES: usize = 1_000_000;
 
+/// The most string and key bytes one document may copy, counted the same way: a shared string is
+/// charged on every visit, so memory stays bounded before the value limit is reached.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// What an encode may still spend.
+struct Budget {
+    values: usize,
+    bytes: usize,
+}
+
+impl Budget {
+    const fn new() -> Self {
+        Self {
+            values: MAX_VALUES,
+            bytes: MAX_BYTES,
+        }
+    }
+
+    fn take_value(&mut self) -> std::result::Result<(), String> {
+        self.values = self
+            .values
+            .checked_sub(1)
+            .ok_or_else(|| format!("the document has more than {MAX_VALUES} values"))?;
+        Ok(())
+    }
+
+    /// Charge `text` before it is copied, and hand it back for the copy.
+    fn take_text<'a>(&mut self, text: &'a str) -> std::result::Result<&'a str, String> {
+        self.bytes = self
+            .bytes
+            .checked_sub(text.len())
+            .ok_or_else(|| format!("the document's strings and keys exceed {MAX_BYTES} bytes"))?;
+        Ok(text)
+    }
+}
+
 /// A short description of a value a reader or writer gave as its error.
 fn describe(value: &Value) -> String {
     value.to_string().unwrap_or_else(|err| err.to_string())
@@ -79,18 +115,15 @@ fn document_value(
     value: Value,
     depth: usize,
     array_mt: &Table,
-    budget: &mut usize,
+    budget: &mut Budget,
 ) -> std::result::Result<toml_parser::Value, String> {
     use toml_parser::Value as Toml;
-    *budget = budget
-        .checked_sub(1)
-        .ok_or_else(|| format!("the document has more than {MAX_VALUES} values"))?;
+    budget.take_value()?;
     Ok(match value {
-        Value::String(s) => Toml::String(
-            s.to_str()
-                .map_err(|_| "a string is not UTF-8".to_owned())?
-                .to_owned(),
-        ),
+        Value::String(s) => {
+            let text = s.to_str().map_err(|_| "a string is not UTF-8".to_owned())?;
+            Toml::String(budget.take_text(&text)?.to_owned())
+        }
         Value::Boolean(b) => Toml::Boolean(b),
         Value::Integer(n) => Toml::Integer(n),
         Value::Number(n) => Toml::Float(n),
@@ -103,7 +136,7 @@ fn document_value(
                     document_value(value, depth + 1, array_mt, budget).and_then(|item| match key {
                         Value::String(key) => {
                             let key = key.to_str().map_err(|_| "a key is not UTF-8".to_owned())?;
-                            map.insert(key.to_owned(), item);
+                            map.insert(budget.take_text(&key)?.to_owned(), item);
                             Ok(())
                         }
                         Value::Integer(i) if depth > 0 && i > 0 => {
@@ -170,7 +203,7 @@ mod api {
         /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
         /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
         /// past 128 levels (which includes a table that contains itself), or more than a million
-        /// values counting a shared sub-table once per path to it.
+        /// values or 64 MiB of string and key bytes, counting a shared sub-table once per path.
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -235,7 +268,7 @@ mod api {
         /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
         /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
         /// past 128 levels (which includes a table that contains itself), or more than a million
-        /// values counting a shared sub-table once per path to it.
+        /// values or 64 MiB of string and key bytes, counting a shared sub-table once per path.
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -253,6 +286,8 @@ mod api {
 
     /// Parse text into a document. Dates and times are returned as strings; `inf` and `nan` as
     /// Luau's infinite and NaN numbers. An empty array stays an array when encoded again.
+    /// `text` must be UTF-8: other bytes raise as a wrong argument. To get `invalid_utf8` back as
+    /// a value instead, read the bytes with `decode(reader)`.
     ///
     /// ```luau
     /// local doc, err = toml.decode_string('day = 1979-05-27\nlimit = inf\nports = []')
@@ -260,6 +295,7 @@ mod api {
     /// assert(toml.encode(doc) == 'day = "1979-05-27"\nlimit = inf\nports = []\n')
     /// local bad, syntax = toml.decode_string("name = 'first'\nname = 'second'")
     /// assert(bad == nil and syntax ~= nil and syntax.kind == "syntax" and syntax.line == 2)
+    /// assert(not pcall(toml.decode_string, "x = '\255'"))
     /// ```
     pub fn decode_string(text: String) -> std::result::Result<Document, DecodeError> {
         parse(&text)
@@ -409,7 +445,7 @@ fn parse(text: &str) -> std::result::Result<Document, api::DecodeError> {
 
 fn render(input: Input, pretty: bool) -> std::result::Result<String, api::EncodeError> {
     let unsupported = |reason: String| api::EncodeError::Unsupported { reason };
-    let mut budget = MAX_VALUES;
+    let mut budget = Budget::new();
     let doc = document_value(Value::Table(input.table), 0, &input.array_mt, &mut budget)
         .map_err(unsupported)?;
     serialize(&doc, pretty)

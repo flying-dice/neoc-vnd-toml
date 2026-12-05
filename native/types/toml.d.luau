@@ -28,7 +28,7 @@ export type toml_EncodeError =
 	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
 	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
 	--- past 128 levels (which includes a table that contains itself), or more than a million
-	--- values counting a shared sub-table once per path to it.
+	--- values or 64 MiB of string and key bytes, counting a shared sub-table once per path.
 	{ kind: "unsupported", reason: string, message: string, op: string }
 
 --- The kinds of `toml_ReadError`.
@@ -58,7 +58,7 @@ export type toml_WriteError =
 	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
 	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
 	--- past 128 levels (which includes a table that contains itself), or more than a million
-	--- values counting a shared sub-table once per path to it.
+	--- values or 64 MiB of string and key bytes, counting a shared sub-table once per path.
 	| { kind: "unsupported", reason: string, message: string, op: string }
 
 --- A byte stream supplied by the host.
@@ -70,6 +70,8 @@ end
 export type toml = {
 	--- Parse text into a document. Dates and times are returned as strings; `inf` and `nan` as
 	--- Luau's infinite and NaN numbers. An empty array stays an array when encoded again.
+	--- `text` must be UTF-8: other bytes raise as a wrong argument. To get `invalid_utf8` back as
+	--- a value instead, read the bytes with `decode(reader)`.
 	---
 	--- ```luau
 	--- local doc, err = toml.decode_string('day = 1979-05-27\nlimit = inf\nports = []')
@@ -77,6 +79,7 @@ export type toml = {
 	--- assert(toml.encode(doc) == 'day = "1979-05-27"\nlimit = inf\nports = []\n')
 	--- local bad, syntax = toml.decode_string("name = 'first'\nname = 'second'")
 	--- assert(bad == nil and syntax ~= nil and syntax.kind == "syntax" and syntax.line == 2)
+	--- assert(not pcall(toml.decode_string, "x = '\255'"))
 	--- ```
 	decode_string: (text: string) -> ({ [string]: any }?, toml_DecodeError?),
 	--- Consume the remaining bytes from a host reader.

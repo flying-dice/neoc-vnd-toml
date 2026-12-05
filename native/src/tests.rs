@@ -82,7 +82,7 @@ fn codec_stages() {
                     black_box(table.clone()),
                     0,
                     &lua.array_metatable(),
-                    &mut MAX_VALUES.clone(),
+                    &mut Budget::new(),
                 )
                 .unwrap(),
             );
@@ -269,4 +269,37 @@ fn a_shared_sub_table_cannot_make_encoding_exponential() {
         "{:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn string_and_key_bytes_are_bounded() {
+    let lua = Lua::new();
+    let doc: Value = lua.load(r#"return { k = "12345678" }"#).eval().unwrap();
+    let marker = lua.array_metatable();
+    // One key byte and eight string bytes: nine fit, eight do not.
+    let mut fits = Budget {
+        values: 10,
+        bytes: 9,
+    };
+    assert!(document_value(doc.clone(), 0, &marker, &mut fits).is_ok());
+    assert_eq!(fits.bytes, 0);
+    let mut short = Budget {
+        values: 10,
+        bytes: 8,
+    };
+    let err = document_value(doc, 0, &marker, &mut short).unwrap_err();
+    assert!(err.contains("bytes"), "{err}");
+    // A shared string is charged on every visit, through the module as well.
+    lua.globals().set("toml", toml(&lua).unwrap()).unwrap();
+    lua.load(
+        r#"
+        local big = string.rep("x", 1024 * 1024)
+        local t = { big }
+        for _ = 1, 7 do t = { a = t, b = t } end
+        local text, err = toml.encode({ t = t })
+        assert(text == nil and err.kind == "unsupported" and err.reason:find("bytes", 1, true), err and err.reason)
+    "#,
+    )
+    .exec()
+    .unwrap();
 }
