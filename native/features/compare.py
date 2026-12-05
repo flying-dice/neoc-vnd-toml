@@ -96,6 +96,18 @@ http {{
         (ROOT / "target/karate/api-coverage.json").write_text(json.dumps(report, indent=2))
         if not exports or set(results) != exports:
             raise SystemExit(f"Export/workload mismatch: missing {exports - results.keys()}, extra {results.keys() - exports}")
+        summary = ["| Operation | Full RPC native/OpenResty | Codec native/OpenResty | Verdict |",
+                   "|---|---:|---:|---|"]
+        for name, result in sorted(results.items()):
+            codec = result["medianCodecNativeOverOpenResty"]
+            summary.append(f"| {name} | {result['medianNativeOverOpenResty']:.2f} | "
+                           f"{'n/a' if codec is None else f'{codec:.2f}'} | {result['verdict']} |")
+        text = "\n".join(["Median paired ratios (report only; lower is faster for native)", "", *summary, ""])
+        (ROOT / "target/karate/timings.md").write_text(text)
+        if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(step_summary, "a") as out:
+                out.write(text)
+        print(text)
         suite.check_returncode()
         print(f"Verified an OpenResty workload for every installed export ({len(results)}/{len(exports)})")
 

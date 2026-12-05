@@ -21,7 +21,13 @@ jobs:
       run:
         working-directory: native
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            native -> target
+            native/host -> target
+            native/bdd -> target
       - name: Check declaration snapshot and unit tests
         run: cargo test --locked --no-default-features --lib
       - name: Run installed-module tests and reflected Luau doc examples
@@ -31,7 +37,10 @@ jobs:
     name: Rust module line coverage
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native -> target/coverage
       - name: Install coverage tools
         run: rustup component add llvm-tools-preview
       - name: Enforce 100% module line coverage
@@ -39,17 +48,24 @@ jobs:
         run: python3 coverage.py
 
   karate:
-    name: Karate stories and native OpenResty latency
+    # The Karate stories gate behaviour. The paired OpenResty timings are report-only: they are
+    # written to the job summary and the uploaded artifact, and never fail the build.
+    name: Karate stories and OpenResty timing report
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            native -> target
+            native/host -> target
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
       - name: Run the paired RPC suite
         run: native/features/ci.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: karate-and-timings

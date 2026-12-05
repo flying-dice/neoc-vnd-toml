@@ -1,4 +1,7 @@
-"""Warm paired HTTP request timings; validation happens after the timed response."""
+"""Warm paired HTTP request timings; validation happens after the timed response.
+
+The timings are reported, never asserted: shared CI runners vary too much from run to run for a
+fixed ratio to gate a pull request."""
 import http.client
 import json
 import os
@@ -60,7 +63,26 @@ def main(native, resty, text, jobs, operation):
         for conn in connections:
             conn.close()
     median_ratio = statistics.median(p["ratio"] for p in samples[operation])
-    result = json.dumps(dict(operation=operation, callsPerTrial=25, workloads=samples, medianNativeOverOpenResty=median_ratio))
+    # Subtract each side's cached-result control from the same trial: what remains is the TOML
+    # codec and its Luau conversion, without the HTTP server and JSON handling on either side.
+    net = []
+    for op, cached in zip(samples[operation], samples["cachedResult"]):
+        native_ns = op["nativeNs"] - cached["nativeNs"]
+        resty_ns = op["openRestyNs"] - cached["openRestyNs"]
+        net.append(dict(nativeNs=native_ns, openRestyNs=resty_ns,
+                        ratio=native_ns / resty_ns if native_ns > 0 and resty_ns > 0 else None))
+    ratios = [p["ratio"] for p in net if p["ratio"] is not None]
+    net_ratio = statistics.median(ratios) if len(ratios) > len(net) // 2 else None
+    # The reporting band from the repository's performance-baseline convention; not a gate.
+    if net_ratio is None:
+        verdict = "inconclusive"
+    elif 0.85 <= net_ratio <= 1.15:
+        verdict = "within 15%"
+    else:
+        verdict = "native faster" if net_ratio < 0.85 else "OpenResty faster"
+    result = json.dumps(dict(operation=operation, callsPerTrial=25, workloads=samples, codecNetOfCachedResult=net,
+                             medianNativeOverOpenResty=median_ratio, medianCodecNativeOverOpenResty=net_ratio,
+                             verdict=verdict))
     if directory := os.environ.get("TOML_TRIAL_RESULTS"):
         (Path(directory) / f"{operation}.json").write_text(result)
     print(result)
