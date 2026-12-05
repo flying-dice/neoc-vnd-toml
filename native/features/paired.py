@@ -1,7 +1,6 @@
 """Warm paired HTTP request timings; validation happens after the timed response.
 
-The timings are reported, never asserted: shared CI runners vary too much from run to run for a
-fixed ratio to gate a pull request."""
+The story asserts the full-RPC ratio. The host controls and the codec ratio are reported beside it."""
 import http.client
 import json
 import os
@@ -73,7 +72,7 @@ def main(native, resty, text, jobs, operation):
                         ratio=native_ns / resty_ns if native_ns > 0 and resty_ns > 0 else None))
     ratios = [p["ratio"] for p in net if p["ratio"] is not None]
     net_ratio = statistics.median(ratios) if len(ratios) > len(net) // 2 else None
-    # The reporting band from the repository's performance-baseline convention; not a gate.
+    # Label the codec ratio with the performance-baseline reporting band.
     if net_ratio is None:
         verdict = "inconclusive"
     elif 0.85 <= net_ratio <= 1.15:

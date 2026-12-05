@@ -102,7 +102,7 @@ http {{
             codec = result["medianCodecNativeOverOpenResty"]
             summary.append(f"| {name} | {result['medianNativeOverOpenResty']:.2f} | "
                            f"{'n/a' if codec is None else f'{codec:.2f}'} | {result['verdict']} |")
-        text = "\n".join(["Median paired ratios (report only; lower is faster for native)", "", *summary, ""])
+        text = "\n".join(["Median paired ratios (lower is faster for native; the story requires full RPC <= 1.0)", "", *summary, ""])
         (ROOT / "target/karate/timings.md").write_text(text)
         if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(step_summary, "a") as out:

@@ -48,9 +48,9 @@ jobs:
         run: python3 coverage.py
 
   karate:
-    # The Karate stories gate behaviour. The paired OpenResty timings are report-only: they are
-    # written to the job summary and the uploaded artifact, and never fail the build.
-    name: Karate stories and OpenResty timing report
+    # The Karate stories gate behaviour and each operation's 1.0x full-RPC latency criterion. The
+    # timings table goes to the job summary and the uploaded artifact.
+    name: Karate stories and native OpenResty latency
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
