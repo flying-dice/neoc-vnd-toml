@@ -12,7 +12,7 @@ return {
     end,
     unsupported = function(run)
         for _, pretty in { false, true } do
-            local value, kind = run({ limit = math.huge }, pretty)
+            local value, kind = run({ handler = print }, pretty)
             assert(value == nil and kind == "unsupported")
         end
     end,
