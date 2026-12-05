@@ -342,15 +342,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-transcode"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "655b0cffa180a1a71ed523dc0a9aa9a2711f5d172c2f066393e76f386e9bba3c"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "serde-value"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -474,7 +465,7 @@ version = "0.1.0"
 dependencies = [
  "libloading",
  "mlua",
- "serde-transcode",
+ "serde",
  "serde_json",
  "socket2",
  "tiny_http",

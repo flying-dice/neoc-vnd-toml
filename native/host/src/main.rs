@@ -1,3 +1,4 @@
+mod json;
 mod streams;
 use std::{env, ffi::CStr, fs, io::Read, path::Path, time::Instant};
 
@@ -99,10 +100,8 @@ fn serve(lua: &Lua, port: u16) -> Result<(), Error> {
             request.respond(Response::empty(413))?;
             continue;
         }
-        let mut json = serde_json::Deserializer::from_slice(&bytes);
-        let arg = serde_transcode::transcode(&mut json, mlua::serde::Serializer::new(lua));
-        let response = match arg {
-            Ok(arg) if json.end().is_ok() => {
+        let response = match json::to_lua(lua, &bytes) {
+            Some(arg) => {
                 let reply: Value = rpc.call((api.clone(), arg)).map_err(|e| e.to_string())?;
                 serde_json::to_vec(&reply)?
             }
