@@ -17,7 +17,7 @@ missing = nan
 port = 8080]])
         assert(err == nil and d.name == "job" and d.count == 3 and d.ratio == 0.5)
         assert(d.enabled and d.day == "2024-02-29" and d.values[2] == 2)
-        assert(d.missing == nil and d.server.port == 8080)
+        assert(d.missing ~= d.missing and d.server.port == 8080)
         assert(next(toml.decode_string("")) == nil)
     "#,
     )
@@ -77,7 +77,7 @@ fn codec_stages() {
     measure(
         "convert from Luau",
         Box::new(|| {
-            black_box(document_value(black_box(table.clone()), 0).unwrap());
+            black_box(document_value(black_box(table.clone()), 0, &lua.array_metatable()).unwrap());
         }),
     );
     measure(
@@ -129,7 +129,7 @@ fn exports_and_stream_contract() {
         local t = assert(toml.decode_string("t = 07:32\ninline = {\nx = 1,\n}"))
         assert(t.t == "07:32" and t.inline.x == 1)
         for _, name in {"encode","encode_pretty"} do
-            local _, err = toml[name]({x = math.huge})
+            local _, err = toml[name]({x = print})
             assert(err.op == "toml." .. name and err.kind == "unsupported")
         end
         local _, utf8 = toml.decode(reader("a = 1\n\255"))
@@ -138,10 +138,17 @@ fn exports_and_stream_contract() {
         local cycle = {}; cycle.self = cycle
         for _, bad in { {1,2}, {f=print}, {v=buffer.create(2)}, cycle,
                         {xs={[2]="sparse"}}, {xs={[1]=true,a=true}} } do
-            assert(not pcall(toml.encode,bad))
+            local text, e = toml.encode(bad)
+            assert(text == nil and e.kind == "unsupported", tostring(e))
         end
-        local _, nan = toml.encode_to({xs={0/0}},w)
-        assert(tostring(nan):find("toml.encode_to") and nan.kind == "unsupported" and w:contents() == compact)
+        local _, deep = toml.encode(cycle)
+        assert(deep.reason:find("128"))
+        local _, keys = toml.encode({["\255"] = 1})
+        assert(keys.reason:find("key is not UTF-8", 1, true), keys.reason)
+        local _, text = toml.encode({v = "\255"})
+        assert(text.reason:find("string is not UTF-8", 1, true))
+        local _, bad = toml.encode_to({f=print},w)
+        assert(tostring(bad):find("toml.encode_to") and bad.kind == "unsupported" and w:contents() == compact)
         assert(not pcall(toml.encode_to,{},r) and not pcall(toml.decode,w))
         for _, method in {"read_all","write"} do
             local obj = newproxy(true)
@@ -154,6 +161,17 @@ fn exports_and_stream_contract() {
                 local val, e = run()
                 assert(val == nil and e.kind == "io" and string.find(e.reason,"broken"))
             end
+            -- Neither a result nor an error is a failure, not success and not the text "nil".
+            for _, silent in {function() return nil, nil end, function() return false end} do
+                getmetatable(obj).__index = {[method]=silent}
+                local val, e = run()
+                assert(val == nil and e.kind == "io" and string.find(e.reason,"neither"), e and e.reason)
+            end
+            -- An error value whose __tostring fails is still described.
+            local odd = setmetatable({}, {__tostring = function() error("no text") end})
+            getmetatable(obj).__index = {[method]=function() return nil, odd end}
+            local val, e = run()
+            assert(val == nil and e.kind == "io" and string.find(e.reason,"no text"), e and e.reason)
         end
     "#,
     )
@@ -185,4 +203,36 @@ fn declarations_match_the_installed_module() {
         names,
         module.functions.iter().map(|f| f.name.clone()).collect()
     );
+}
+
+#[test]
+fn empty_arrays_and_non_finite_numbers_round_trip() {
+    let lua = Lua::new();
+    lua.globals().set("toml", toml(&lua).unwrap()).unwrap();
+    lua.load(
+        r#"
+        local text = "nested = [[], [1]]\nports = []\nvalues = [1, inf, -inf, 3]\nx = nan\n\n[table]\n"
+        local doc = assert(toml.decode_string(text))
+        assert(#doc.ports == 0 and doc.values[2] == math.huge and doc.values[3] == -math.huge)
+        assert(doc.x ~= doc.x and next(doc.table) == nil)
+        assert(toml.encode(doc) == text, toml.encode(doc))
+        assert(toml.encode_pretty(doc):find("ports = []", 1, true))
+        -- A table built in Luau carries no array marker, so an empty one is a TOML table.
+        assert(toml.encode({ ports = {} }) == "[ports]\n")
+        -- The marker on a decoded empty table never turns the document itself into an array.
+        local top = assert(toml.decode_string("ports = []")).ports
+        assert(toml.encode({ inner = top }) == "inner = []\n")
+        local _, e = toml.encode(top)
+        assert(e == nil or e.kind == "unsupported")
+    "#,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
+fn a_serializer_refusal_is_unsupported() {
+    // The encoder only passes tables, but a refusal from the serializer still maps to a value.
+    let err = serialize(&toml_parser::Value::Integer(1), false).unwrap_err();
+    assert!(matches!(err, api::EncodeError::Unsupported { reason } if !reason.is_empty()));
 }

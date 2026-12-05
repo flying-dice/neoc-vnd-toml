@@ -46,8 +46,7 @@ impl serde::Serialize for Plain<'_> {
         match self.0 {
             Value::String(text) => serializer.serialize_str(text),
             Value::Integer(number) => serializer.serialize_i64(*number),
-            Value::Float(number) if number.is_finite() => serializer.serialize_f64(*number),
-            Value::Float(_) => serializer.serialize_unit(),
+            Value::Float(number) => serializer.serialize_f64(*number),
             Value::Boolean(flag) => serializer.serialize_bool(*flag),
             Value::Datetime(datetime) => serializer.collect_str(datetime),
             Value::Array(items) => serializer.collect_seq(items.iter().map(Plain)),
@@ -60,30 +59,59 @@ impl serde::Serialize for Plain<'_> {
 #[cfg(test)]
 mod tests;
 
+/// Nesting deeper than this is refused, which also stops a table that contains itself.
+const MAX_DEPTH: usize = 128;
+
+/// A short description of a value a reader or writer gave as its error.
+fn describe(value: &Value) -> String {
+    value.to_string().unwrap_or_else(|err| err.to_string())
+}
+
 // Collect map and sequence members separately so mixed keys, sparse arrays and cycles cannot
-// silently become valid but different TOML. Limit traversal before recursive calls.
-fn document_value(value: Value, depth: usize) -> Result<toml_parser::Value> {
+// silently become valid but different TOML. Limit traversal before recursive calls. An empty
+// table is a TOML table unless it carries mlua's array marker, which decoded arrays have.
+fn document_value(
+    value: Value,
+    depth: usize,
+    array_mt: &Table,
+) -> std::result::Result<toml_parser::Value, String> {
     use toml_parser::Value as Toml;
     Ok(match value {
-        Value::String(s) => Toml::String(s.to_str()?.to_owned()),
+        Value::String(s) => Toml::String(
+            s.to_str()
+                .map_err(|_| "a string is not UTF-8".to_owned())?
+                .to_owned(),
+        ),
         Value::Boolean(b) => Toml::Boolean(b),
-        Value::Integer(n) => Toml::Integer(n.into()),
+        Value::Integer(n) => Toml::Integer(n),
         Value::Number(n) => Toml::Float(n),
-        Value::Table(t) if depth < 128 => {
+        Value::Table(t) if depth < MAX_DEPTH => {
             let mut map = toml_parser::Table::new();
             let mut array = Vec::new();
-            t.for_each::<Value, Value>(|key, value| {
-                let item = document_value(value, depth + 1)?;
-                match key {
+            let mut failure = None;
+            let walked = t.for_each::<Value, Value>(|key, value| {
+                let entry = document_value(value, depth + 1, array_mt).and_then(|item| match key {
                     Value::String(key) => {
-                        map.insert(key.to_str()?.to_owned(), item);
+                        let key = key.to_str().map_err(|_| "a key is not UTF-8".to_owned())?;
+                        map.insert(key.to_owned(), item);
+                        Ok(())
                     }
-                    Value::Integer(i) if depth > 0 && i > 0 => array.push((i, item)),
-                    _ => return Err(mlua::Error::runtime("expected string keys or an array")),
-                }
-                Ok(())
-            })?;
-            if array.is_empty() {
+                    Value::Integer(i) if depth > 0 && i > 0 => {
+                        array.push((i, item));
+                        Ok(())
+                    }
+                    _ => Err("expected string keys or an array".to_owned()),
+                });
+                entry.map_err(|reason| {
+                    failure = Some(reason);
+                    mlua::Error::runtime("unsupported")
+                })
+            });
+            if let Err(err) = walked {
+                return Err(failure.unwrap_or(err.to_string()));
+            }
+            let marked = depth > 0 && t.metatable().as_ref() == Some(array_mt);
+            if array.is_empty() && !(marked && map.is_empty()) {
                 Toml::Table(map)
             } else {
                 array.sort_unstable_by_key(|(i, _)| *i);
@@ -93,27 +121,14 @@ fn document_value(value: Value, depth: usize) -> Result<toml_parser::Value> {
                         .enumerate()
                         .any(|(i, (k, _))| *k as usize != i + 1)
                 {
-                    return Err(mlua::Error::runtime("expected a dense array"));
+                    return Err("expected a dense array".into());
                 }
                 Toml::Array(array.into_iter().map(|(_, item)| item).collect())
             }
         }
-        _ => {
-            return Err(mlua::Error::runtime(
-                "expected plain TOML data within the nesting limit",
-            ));
-        }
+        Value::Table(_) => return Err(format!("nesting deeper than {MAX_DEPTH} levels")),
+        other => return Err(format!("TOML has no form for a {}", other.type_name())),
     })
-}
-
-fn contains_nonfinite(doc: &toml_parser::Value) -> bool {
-    use toml_parser::Value as Toml;
-    match doc {
-        Toml::Table(map) => map.values().any(contains_nonfinite),
-        Toml::Array(items) => items.iter().any(contains_nonfinite),
-        Toml::Float(n) => !n.is_finite(),
-        _ => false,
-    }
 }
 
 /// TOML 1.1 document encoding and decoding.
@@ -142,7 +157,9 @@ mod api {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, LuaError)]
     #[serde(tag = "kind", rename_all = "snake_case")]
     pub enum EncodeError {
-        /// The document holds something TOML has no form for (a number that is not finite, say).
+        /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
+        /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
+        /// past 128 levels (which includes a table that contains itself).
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -204,7 +221,9 @@ mod api {
             /// What the writer said.
             reason: String,
         },
-        /// The document holds something TOML has no form for (a number that is not finite, say).
+        /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
+        /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
+        /// past 128 levels (which includes a table that contains itself).
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -220,11 +239,13 @@ mod api {
         }
     }
 
-    /// Parse text into a document. Dates and times are returned as strings.
+    /// Parse text into a document. Dates and times are returned as strings; `inf` and `nan` as
+    /// Luau's infinite and NaN numbers. An empty array stays an array when encoded again.
     ///
     /// ```luau
-    /// local doc, err = toml.decode_string('day = 1979-05-27')
-    /// assert(err == nil and doc ~= nil and doc.day == "1979-05-27")
+    /// local doc, err = toml.decode_string('day = 1979-05-27\nlimit = inf\nports = []')
+    /// assert(err == nil and doc ~= nil and doc.day == "1979-05-27" and doc.limit == math.huge)
+    /// assert(toml.encode(doc) == 'day = "1979-05-27"\nlimit = inf\nports = []\n')
     /// local bad, syntax = toml.decode_string("name = 'first'\nname = 'second'")
     /// assert(bad == nil and syntax ~= nil and syntax.kind == "syntax" and syntax.line == 2)
     /// ```
@@ -245,36 +266,33 @@ mod api {
     /// ```
     pub fn decode(reader: Reader) -> Result<std::result::Result<Document, ReadError>> {
         let read: Function = reader.0.get("read_all")?;
-        let bytes = match read.call::<(Value, Value)>(reader.0) {
-            Ok((Value::String(bytes), _)) => bytes,
-            Ok((_, err)) => {
-                return Ok(Err(ReadError::Io {
-                    reason: err.to_string()?,
-                }));
+        let reason = match read.call::<(Value, Value)>(reader.0) {
+            Ok((Value::String(bytes), _)) => {
+                return Ok(match std::str::from_utf8(&bytes.as_bytes()) {
+                    Ok(text) => parse(text).map_err(ReadError::from),
+                    Err(err) => Err(ReadError::InvalidUtf8 {
+                        offset: err.valid_up_to().try_into().unwrap_or(u32::MAX),
+                    }),
+                });
             }
-            Err(err) => {
-                return Ok(Err(ReadError::Io {
-                    reason: err.to_string(),
-                }));
-            }
+            Ok((_, Value::Nil)) => "the reader returned neither text nor an error".to_owned(),
+            Ok((_, err)) => describe(&err),
+            Err(err) => err.to_string(),
         };
-        Ok(match std::str::from_utf8(&bytes.as_bytes()) {
-            Ok(text) => parse(text).map_err(ReadError::from),
-            Err(err) => Err(ReadError::InvalidUtf8 {
-                offset: err.valid_up_to().try_into().unwrap_or(u32::MAX),
-            }),
-        })
+        Ok(Err(ReadError::Io { reason }))
     }
 
-    /// Serialize a document using compact array formatting.
+    /// Serialize a document using compact array formatting. A value TOML cannot hold is returned
+    /// as an `unsupported` error; only an argument that is not a table raises. An empty Luau table
+    /// is written as a table, and an empty array decoded by this module as an array.
     ///
     /// ```luau
-    /// local text, err = toml.encode({ name = "demo" })
-    /// assert(err == nil and text == 'name = "demo"\n')
-    /// local bad, problem = toml.encode({ limit = math.huge })
+    /// local text, err = toml.encode({ name = "demo", limit = math.huge })
+    /// assert(err == nil and text == 'limit = inf\nname = "demo"\n')
+    /// local bad, problem = toml.encode({ handler = print })
     /// assert(bad == nil and problem ~= nil and problem.kind == "unsupported")
     /// ```
-    pub fn encode(value: Document) -> Result<std::result::Result<String, EncodeError>> {
+    pub fn encode(value: Input) -> std::result::Result<String, EncodeError> {
         render(value, false)
     }
 
@@ -284,11 +302,13 @@ mod api {
     /// local text, err = toml.encode_pretty({ ports = { 80, 443 } })
     /// assert(err == nil and text == "ports = [\n    80,\n    443,\n]\n")
     /// ```
-    pub fn encode_pretty(value: Document) -> Result<std::result::Result<String, EncodeError>> {
+    pub fn encode_pretty(value: Input) -> std::result::Result<String, EncodeError> {
         render(value, true)
     }
 
-    /// Write compact TOML to a host writer. Encoding completes before the write.
+    /// Write compact TOML to a host writer. Encoding completes before the write, so nothing is
+    /// written when the document is `unsupported`. A writer that returns neither a true value nor
+    /// an error has failed.
     ///
     /// ```luau
     /// -- writer() supplies an in-memory sink in the standalone test host.
@@ -297,24 +317,21 @@ mod api {
     /// assert(ok == true and err == nil)
     /// assert(sink:contents() == "enabled = true\n")
     /// ```
-    pub fn encode_to(
-        value: Document,
-        writer: Writer,
-    ) -> Result<std::result::Result<(), WriteError>> {
+    pub fn encode_to(value: Input, writer: Writer) -> Result<std::result::Result<(), WriteError>> {
         let write: Function = writer.0.get("write")?;
-        let text = match render(value, false)? {
+        let text = match render(value, false) {
             Ok(text) => text,
             Err(err) => return Ok(Err(err.into())),
         };
-        Ok(match write.call::<(Value, Value)>((writer.0, text)) {
-            Ok((_, Value::Nil)) => Ok(()),
-            Ok((_, err)) => Err(WriteError::Io {
-                reason: err.to_string()?,
-            }),
-            Err(err) => Err(WriteError::Io {
-                reason: err.to_string(),
-            }),
-        })
+        let reason = match write.call::<(Value, Value)>((writer.0, text)) {
+            Ok((Value::Nil | Value::Boolean(false), Value::Nil)) => {
+                "the writer returned neither success nor an error".to_owned()
+            }
+            Ok((_, Value::Nil)) => return Ok(Ok(())),
+            Ok((_, err)) => describe(&err),
+            Err(err) => err.to_string(),
+        };
+        Ok(Err(WriteError::Io { reason }))
     }
 }
 
@@ -331,14 +348,28 @@ impl Shape for Document {
     }
 }
 
-impl FromLuaArg for Document {
-    fn from_lua_arg(value: Value, _: &Lua) -> std::result::Result<Self, String> {
-        if !value.is_table() {
-            return Err("expected a document table".into());
+/// A document a script passes in. Its contents are checked when it is encoded, so a value TOML
+/// cannot hold is an `unsupported` error rather than an argument error.
+struct Input {
+    table: Table,
+    array_mt: Table,
+}
+
+impl Shape for Input {
+    fn shape(reg: &mut Registry) -> Ty {
+        Document::shape(reg)
+    }
+}
+
+impl FromLuaArg for Input {
+    fn from_lua_arg(value: Value, lua: &Lua) -> std::result::Result<Self, String> {
+        match value {
+            Value::Table(table) => Ok(Self {
+                table,
+                array_mt: lua.array_metatable(),
+            }),
+            _ => Err("expected a document table".into()),
         }
-        document_value(value, 0)
-            .map(Self)
-            .map_err(|e| e.to_string())
     }
 }
 
@@ -364,18 +395,25 @@ fn parse(text: &str) -> std::result::Result<Document, api::DecodeError> {
         })
 }
 
-fn render(doc: Document, pretty: bool) -> Result<std::result::Result<String, api::EncodeError>> {
-    if contains_nonfinite(&doc.0) {
-        return Ok(Err(api::EncodeError::Unsupported {
-            reason: "non-finite number".into(),
-        }));
-    }
+fn render(input: Input, pretty: bool) -> std::result::Result<String, api::EncodeError> {
+    let unsupported = |reason: String| api::EncodeError::Unsupported { reason };
+    let doc = document_value(Value::Table(input.table), 0, &input.array_mt).map_err(unsupported)?;
+    serialize(&doc, pretty)
+}
+
+/// Write TOML. The serializer's own refusal is an `unsupported` error too.
+fn serialize(
+    doc: &toml_parser::Value,
+    pretty: bool,
+) -> std::result::Result<String, api::EncodeError> {
     let output = if pretty {
-        toml_parser::to_string_pretty(&doc.0)
+        toml_parser::to_string_pretty(doc)
     } else {
-        toml_parser::to_string(&doc.0)
+        toml_parser::to_string(doc)
     };
-    Ok(Ok(output.map_err(mlua::Error::external)?))
+    output.map_err(|err| api::EncodeError::Unsupported {
+        reason: err.to_string(),
+    })
 }
 
 // These handles belong to the embedding host. Describe the methods this plugin calls,

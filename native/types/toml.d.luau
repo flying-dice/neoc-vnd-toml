@@ -25,7 +25,9 @@ export type toml_EncodeErrorKind = "unsupported"
 
 --- Why a value cannot be written as TOML.
 export type toml_EncodeError =
-	--- The document holds something TOML has no form for (a number that is not finite, say).
+	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
+	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
+	--- past 128 levels (which includes a table that contains itself).
 	{ kind: "unsupported", reason: string, message: string, op: string }
 
 --- The kinds of `toml_ReadError`.
@@ -52,7 +54,9 @@ export type toml_WriteErrorKind = "io" | "unsupported"
 export type toml_WriteError =
 	--- The writer failed.
 	{ kind: "io", reason: string, message: string, op: string }
-	--- The document holds something TOML has no form for (a number that is not finite, say).
+	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
+	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
+	--- past 128 levels (which includes a table that contains itself).
 	| { kind: "unsupported", reason: string, message: string, op: string }
 
 --- A byte stream supplied by the host.
@@ -62,11 +66,13 @@ end
 
 --- TOML 1.1 document encoding and decoding.
 export type toml = {
-	--- Parse text into a document. Dates and times are returned as strings.
+	--- Parse text into a document. Dates and times are returned as strings; `inf` and `nan` as
+	--- Luau's infinite and NaN numbers. An empty array stays an array when encoded again.
 	---
 	--- ```luau
-	--- local doc, err = toml.decode_string('day = 1979-05-27')
-	--- assert(err == nil and doc ~= nil and doc.day == "1979-05-27")
+	--- local doc, err = toml.decode_string('day = 1979-05-27\nlimit = inf\nports = []')
+	--- assert(err == nil and doc ~= nil and doc.day == "1979-05-27" and doc.limit == math.huge)
+	--- assert(toml.encode(doc) == 'day = "1979-05-27"\nlimit = inf\nports = []\n')
 	--- local bad, syntax = toml.decode_string("name = 'first'\nname = 'second'")
 	--- assert(bad == nil and syntax ~= nil and syntax.kind == "syntax" and syntax.line == 2)
 	--- ```
@@ -83,12 +89,14 @@ export type toml = {
 	--- assert(bad == nil and problem ~= nil and problem.kind == "invalid_utf8" and problem.offset == 4)
 	--- ```
 	decode: (reader: toml_Reader) -> ({ [string]: any }?, toml_ReadError?),
-	--- Serialize a document using compact array formatting.
+	--- Serialize a document using compact array formatting. A value TOML cannot hold is returned
+	--- as an `unsupported` error; only an argument that is not a table raises. An empty Luau table
+	--- is written as a table, and an empty array decoded by this module as an array.
 	---
 	--- ```luau
-	--- local text, err = toml.encode({ name = "demo" })
-	--- assert(err == nil and text == 'name = "demo"\n')
-	--- local bad, problem = toml.encode({ limit = math.huge })
+	--- local text, err = toml.encode({ name = "demo", limit = math.huge })
+	--- assert(err == nil and text == 'limit = inf\nname = "demo"\n')
+	--- local bad, problem = toml.encode({ handler = print })
 	--- assert(bad == nil and problem ~= nil and problem.kind == "unsupported")
 	--- ```
 	encode: (value: { [string]: any }) -> (string?, toml_EncodeError?),
@@ -99,7 +107,9 @@ export type toml = {
 	--- assert(err == nil and text == "ports = [\n    80,\n    443,\n]\n")
 	--- ```
 	encode_pretty: (value: { [string]: any }) -> (string?, toml_EncodeError?),
-	--- Write compact TOML to a host writer. Encoding completes before the write.
+	--- Write compact TOML to a host writer. Encoding completes before the write, so nothing is
+	--- written when the document is `unsupported`. A writer that returns neither a true value nor
+	--- an error has failed.
 	---
 	--- ```luau
 	--- -- writer() supplies an in-memory sink in the standalone test host.

@@ -2,6 +2,8 @@
 name = "toml"
 version = "0.1.0"
 edition = "2024"
+# str::floor_char_boundary is stable from 1.91.
+rust-version = "1.91"
 publish = false
 
 [lib]
