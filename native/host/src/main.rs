@@ -1,11 +1,43 @@
 mod streams;
-use std::{env, fs, io::Read, path::Path, time::Instant};
+use std::{env, ffi::CStr, fs, io::Read, path::Path, time::Instant};
 
 use libloading::Library;
 use mlua::{Function, Lua, Table, Value};
 use tiny_http::{Header, Method, Response, Server};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// The module ABI this host was built for, read from its own lockfile by build.rs.
+const HOST_ABI: &str = env!("TOML_HOST_ABI");
+
+/// Refuse a module built for another ABI before any of its Luau code runs.
+fn check_abi(module: Option<&str>) -> Result<(), String> {
+    match module {
+        Some(abi) if abi == HOST_ABI => Ok(()),
+        Some(abi) => Err(format!(
+            "module ABI {abi} does not match host ABI {HOST_ABI}"
+        )),
+        None => Err("the library exports no neoc_module_abi marker".into()),
+    }
+}
+
+/// Open a native module and read its ABI marker, if it exports one.
+fn open(file: &str) -> Result<(Library, Option<String>), String> {
+    // The test runner supplies the trusted library; the marker is checked before entry.
+    let lib = unsafe { Library::new(file) }.map_err(|e| e.to_string())?;
+    let abi = match unsafe {
+        lib.get::<unsafe extern "C" fn() -> *const std::ffi::c_char>(b"neoc_module_abi")
+    } {
+        // The marker is a static NUL-terminated string that lives as long as the library.
+        Ok(marker) => Some(
+            unsafe { CStr::from_ptr(marker()) }
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        Err(_) => None,
+    };
+    Ok((lib, abi))
+}
 
 fn engine(granted: bool) -> mlua::Result<Lua> {
     let lua = Lua::new();
@@ -25,8 +57,8 @@ fn engine(granted: bool) -> mlua::Result<Lua> {
             .map(|p| p.replace('?', &name))
             .find(|p| Path::new(p).is_file())
             .ok_or_else(|| mlua::Error::runtime("module toml not found on LUA_CPATH"))?;
-        // The test runner supplies the trusted library, built with the same pinned Luau and mlua.
-        let lib = unsafe { Library::new(file) }.map_err(mlua::Error::runtime)?;
+        let (lib, abi) = open(&file).map_err(mlua::Error::runtime)?;
+        check_abi(abi.as_deref()).map_err(mlua::Error::runtime)?;
         let entry = *unsafe { lib.get::<mlua::ffi::lua_CFunction>(b"luaopen_toml") }
             .map_err(mlua::Error::runtime)?;
         Box::leak(Box::new(lib));
@@ -89,6 +121,14 @@ fn main() -> Result<(), Error> {
         Some("--allow-toml") => (true, &args[1..]),
         _ => (false, &args[..]),
     };
+    if let [mode, file] = args
+        && mode == "--module-abi"
+    {
+        let (_, abi) = open(file)?;
+        check_abi(abi.as_deref())?;
+        println!("{HOST_ABI}");
+        return Ok(());
+    }
     let lua = engine(grant).map_err(|e| e.to_string())?;
     match args {
         [mode, port] if mode == "--serve" => serve(&lua, port.parse()?),
@@ -97,6 +137,23 @@ fn main() -> Result<(), Error> {
             .set_name(script.as_str())
             .exec()
             .map_err(|e| e.to_string())?),
-        _ => Err("usage: toml-test-host [--allow-toml] SCRIPT | --serve PORT".into()),
+        _ => Err(
+            "usage: toml-test-host [--allow-toml] SCRIPT | --serve PORT | --module-abi LIBRARY"
+                .into(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_module_must_match_the_host_abi() {
+        assert_eq!(check_abi(Some(HOST_ABI)), Ok(()));
+        let other = check_abi(Some("neoc-module/1 luau/0 mlua/0.0.0")).unwrap_err();
+        assert!(other.contains("does not match host ABI"), "{other}");
+        let missing = check_abi(None).unwrap_err();
+        assert!(missing.contains("no neoc_module_abi"), "{missing}");
     }
 }

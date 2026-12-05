@@ -38,14 +38,16 @@ def main():
     manifest = dict(name="toml", version=version, target=target, library=f"toml.{ext}", declarations="toml.d.luau",
                     mlua=packages["mlua"]["version"], luauSource=packages["luau0-src"]["version"],
                     mluaIr=packages["mlua-ir"]["source"])
-    luau_release = manifest["luauSource"].split("+luau")[1]
-    manifest["abi"] = f"neoc-module/1 luau/{luau_release} mlua/{manifest['mlua']}"
+    # Read the marker from the built library itself. The host refuses a marker that differs from
+    # the ABI in its own lockfile, so this also checks that host and module pin the same versions.
+    built = ROOT / f"target/{target}/release/libtoml.{ext}"
+    manifest["abi"] = subprocess.check_output([host, "--module-abi", built], text=True).strip()
     dist = ROOT / "target/dist"
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dist) as scratch:
         stage = Path(scratch)
         lib = stage / manifest["library"]
-        shutil.copy2(ROOT / f"target/{target}/release/libtoml.{ext}", lib)
+        shutil.copy2(built, lib)
         (stage / "toml.d.luau").write_bytes(defs)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         archive = stage / f"toml-{version}-{target}.tar.gz"
