@@ -6,7 +6,7 @@ This standalone directory produces a Rust shared library exporting `luaopen_toml
 
 ## How the API behaves
 
-- **Errors.** A wrong argument raises, as with any mlua-ir module: a document that is not a table, or a reader or writer that is not host userdata with a `read_all` or `write` method. Everything else is returned as `nil, err`: a syntax error, text that is not UTF-8, a reader or writer failure (`io`), and a document holding something TOML cannot (`unsupported`: a function, userdata or buffer, a sparse or mixed table, a non-string key, nesting past 128 levels, which includes a table that contains itself).
+- **Errors.** A wrong argument raises, as with any mlua-ir module: a document that is not a table, or a reader or writer that is not host userdata with a `read_all` or `write` method. Everything else is returned as `nil, err`: a syntax error, text that is not UTF-8, a reader or writer failure (`io`), and a document holding something TOML cannot (`unsupported`: a function, userdata or buffer, a sparse or mixed table, a non-string key, nesting past 128 levels, which includes a table that contains itself, or more than a million values, where a sub-table shared by several keys counts once per path, so a few lines of Luau cannot make encoding exponential).
 - **Numbers.** TOML's `inf`, `-inf` and `nan` decode to `math.huge`, `-math.huge` and NaN, and encode back the same way.
 - **Empty arrays.** Decoded arrays carry mlua's array metatable, so `ports = []` decodes and encodes back as `ports = []`. An empty table built in Luau has no marker and encodes as a TOML table.
 - **Streams.** `read_all()` returns the text, or `nil, err`. `write(data)` returns a true value, or `nil, err`. A call that returns neither is an `io` error.

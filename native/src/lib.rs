@@ -62,6 +62,11 @@ mod tests;
 /// Nesting deeper than this is refused, which also stops a table that contains itself.
 const MAX_DEPTH: usize = 128;
 
+/// The most values one document may visit. A sub-table reached by several paths is visited once
+/// per path, so a few lines of Luau can describe an exponentially large document; this bounds the
+/// work (and the output) instead of hanging the host.
+const MAX_VALUES: usize = 1_000_000;
+
 /// A short description of a value a reader or writer gave as its error.
 fn describe(value: &Value) -> String {
     value.to_string().unwrap_or_else(|err| err.to_string())
@@ -74,8 +79,12 @@ fn document_value(
     value: Value,
     depth: usize,
     array_mt: &Table,
+    budget: &mut usize,
 ) -> std::result::Result<toml_parser::Value, String> {
     use toml_parser::Value as Toml;
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| format!("the document has more than {MAX_VALUES} values"))?;
     Ok(match value {
         Value::String(s) => Toml::String(
             s.to_str()
@@ -90,18 +99,19 @@ fn document_value(
             let mut array = Vec::new();
             let mut failure = None;
             let walked = t.for_each::<Value, Value>(|key, value| {
-                let entry = document_value(value, depth + 1, array_mt).and_then(|item| match key {
-                    Value::String(key) => {
-                        let key = key.to_str().map_err(|_| "a key is not UTF-8".to_owned())?;
-                        map.insert(key.to_owned(), item);
-                        Ok(())
-                    }
-                    Value::Integer(i) if depth > 0 && i > 0 => {
-                        array.push((i, item));
-                        Ok(())
-                    }
-                    _ => Err("expected string keys or an array".to_owned()),
-                });
+                let entry =
+                    document_value(value, depth + 1, array_mt, budget).and_then(|item| match key {
+                        Value::String(key) => {
+                            let key = key.to_str().map_err(|_| "a key is not UTF-8".to_owned())?;
+                            map.insert(key.to_owned(), item);
+                            Ok(())
+                        }
+                        Value::Integer(i) if depth > 0 && i > 0 => {
+                            array.push((i, item));
+                            Ok(())
+                        }
+                        _ => Err("expected string keys or an array".to_owned()),
+                    });
                 entry.map_err(|reason| {
                     failure = Some(reason);
                     mlua::Error::runtime("unsupported")
@@ -159,7 +169,8 @@ mod api {
     pub enum EncodeError {
         /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
         /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
-        /// past 128 levels (which includes a table that contains itself).
+        /// past 128 levels (which includes a table that contains itself), or more than a million
+        /// values counting a shared sub-table once per path to it.
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -223,7 +234,8 @@ mod api {
         },
         /// The document holds a value TOML has no form for: a function, a buffer or other userdata,
         /// a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
-        /// past 128 levels (which includes a table that contains itself).
+        /// past 128 levels (which includes a table that contains itself), or more than a million
+        /// values counting a shared sub-table once per path to it.
         #[error("{reason}")]
         Unsupported {
             /// What the encoder said.
@@ -397,7 +409,9 @@ fn parse(text: &str) -> std::result::Result<Document, api::DecodeError> {
 
 fn render(input: Input, pretty: bool) -> std::result::Result<String, api::EncodeError> {
     let unsupported = |reason: String| api::EncodeError::Unsupported { reason };
-    let doc = document_value(Value::Table(input.table), 0, &input.array_mt).map_err(unsupported)?;
+    let mut budget = MAX_VALUES;
+    let doc = document_value(Value::Table(input.table), 0, &input.array_mt, &mut budget)
+        .map_err(unsupported)?;
     serialize(&doc, pretty)
 }
 

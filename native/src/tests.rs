@@ -77,7 +77,15 @@ fn codec_stages() {
     measure(
         "convert from Luau",
         Box::new(|| {
-            black_box(document_value(black_box(table.clone()), 0, &lua.array_metatable()).unwrap());
+            black_box(
+                document_value(
+                    black_box(table.clone()),
+                    0,
+                    &lua.array_metatable(),
+                    &mut MAX_VALUES.clone(),
+                )
+                .unwrap(),
+            );
         }),
     );
     measure(
@@ -222,8 +230,8 @@ fn empty_arrays_and_non_finite_numbers_round_trip() {
         -- The marker on a decoded empty table never turns the document itself into an array.
         local top = assert(toml.decode_string("ports = []")).ports
         assert(toml.encode({ inner = top }) == "inner = []\n")
-        local _, e = toml.encode(top)
-        assert(e == nil or e.kind == "unsupported")
+        -- A document is always a table, so a marked empty array passed as one is an empty document.
+        assert(toml.encode(top) == "")
     "#,
     )
     .exec()
@@ -235,4 +243,30 @@ fn a_serializer_refusal_is_unsupported() {
     // The encoder only passes tables, but a refusal from the serializer still maps to a value.
     let err = serialize(&toml_parser::Value::Integer(1), false).unwrap_err();
     assert!(matches!(err, api::EncodeError::Unsupported { reason } if !reason.is_empty()));
+}
+
+#[test]
+fn a_shared_sub_table_cannot_make_encoding_exponential() {
+    let lua = Lua::new();
+    lua.globals().set("toml", toml(&lua).unwrap()).unwrap();
+    let start = std::time::Instant::now();
+    lua.load(
+        r#"
+        -- Each level refers to the one below twice: 2^40 paths, though only 40 tables.
+        local t = { leaf = 1 }
+        for _ = 1, 40 do t = { a = t, b = t } end
+        local text, err = toml.encode(t)
+        assert(text == nil and err.kind == "unsupported" and err.reason:find("1000000 values", 1, true), err and err.reason)
+        -- Sharing is fine while the document stays within the limit.
+        local shared = { x = 1 }
+        assert(toml.encode({ a = shared, b = shared }) == "[a]\nx = 1\n\n[b]\nx = 1\n")
+    "#,
+    )
+    .exec()
+    .unwrap();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
 }

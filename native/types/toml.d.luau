@@ -27,7 +27,8 @@ export type toml_EncodeErrorKind = "unsupported"
 export type toml_EncodeError =
 	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
 	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
-	--- past 128 levels (which includes a table that contains itself).
+	--- past 128 levels (which includes a table that contains itself), or more than a million
+	--- values counting a shared sub-table once per path to it.
 	{ kind: "unsupported", reason: string, message: string, op: string }
 
 --- The kinds of `toml_ReadError`.
@@ -56,7 +57,8 @@ export type toml_WriteError =
 	{ kind: "io", reason: string, message: string, op: string }
 	--- The document holds a value TOML has no form for: a function, a buffer or other userdata,
 	--- a sparse or mixed table, a key that is not a string, text that is not UTF-8, or nesting
-	--- past 128 levels (which includes a table that contains itself).
+	--- past 128 levels (which includes a table that contains itself), or more than a million
+	--- values counting a shared sub-table once per path to it.
 	| { kind: "unsupported", reason: string, message: string, op: string }
 
 --- A byte stream supplied by the host.
