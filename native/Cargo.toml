@@ -1,0 +1,27 @@
+[package]
+name = "toml"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["native-module"]
+native-module = ["mlua/module"]
+
+[dependencies]
+mlua = { version = "=0.12.2", features = ["luau", "serde"] }
+toml-parser = { package = "toml", version = "1.2" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+mlua-ir = { git = "https://github.com/flying-dice/mlua-ir.git", rev = "66fbbb7cdc23fe94a41dacf755ec4e53dca270c5" }
+
+[dev-dependencies]
+mlua-ir-gen = { git = "https://github.com/flying-dice/mlua-ir.git", rev = "66fbbb7cdc23fe94a41dacf755ec4e53dca270c5" }
+
+[workspace]
+
+[build-dependencies]
+toml-parser = { package = "toml", version = "1.2" }

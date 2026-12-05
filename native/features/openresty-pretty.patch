@@ -1,0 +1,13 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index a85281e..321e9c8 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24,5 +24,8 @@ fn toml(lua: &Lua) -> LuaResult<LuaTable> {
+     let exports = lua.create_table()?;
+     exports.set("load", lua.create_function(load)?)?;
+     exports.set("dump", lua.create_function(dump)?)?;
++    exports.set("dump_pretty", lua.create_function(|lua, value: LuaValue| {
++        lua.create_string(toml::to_string_pretty(&value).map_err(LuaError::external)?)
++    })?)?;
+     Ok(exports)
+ }

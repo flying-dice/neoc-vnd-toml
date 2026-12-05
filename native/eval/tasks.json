@@ -1,0 +1,5 @@
+{
+  "read": "A deployment tool receives a TOML string containing a [service] table. Return a Luau function taking the text. For a valid document return the service name and port as two values. For invalid TOML return nil, followed by the parser’s one-based line number. Use the published TOML module; the service name and port vary.",
+  "publish": "A release tool receives a plain document and a boolean for human-readable output. Return a Luau function taking those two arguments. Return the module’s compact TOML string by default, or its pretty-formatted string when the flag is true. If a number cannot be encoded, return nil and the module’s machine-readable error kind. Preserve the input data.",
+  "transfer": "An embedding application supplies a byte reader and writer as userdata. Return a Luau function taking these two handles. Read the remaining TOML document and publish it in compact TOML to the writer. Return true on success. On failure return nil and the module’s error kind. For invalid UTF-8 also return the zero-based byte offset as a third value. A read failure must leave the writer untouched."
+}

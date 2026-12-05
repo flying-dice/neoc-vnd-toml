@@ -1,10 +1,14 @@
-# NeoC vendor module `toml`
+# TOML for Luau
+
+The [standalone native module](native/README.md) loads with `require("toml")`. Its [executable build-queue story](native/features/jobs.feature) defines functional and latency acceptance criteria against OpenResty over `POST /rpc`.
+
+## Linked NeoC crate
 
 Implements `require("vnd:toml")` in the [NeoC Luau runtime](https://github.com/flying-dice/neoc).
 The crate shares NeoC's Cargo workspace, toolchain and lockfile. NeoC tracks this repository at
 `crates/neoc-vm-vnd/toml`.
 
-## Develop and test
+### Develop and test the linked crate
 
 Clone [NeoC](https://github.com/flying-dice/neoc) with `--recurse-submodules`, or run
 `git submodule update --init --recursive` in an existing clone. Work on this crate from

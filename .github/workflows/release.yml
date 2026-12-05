@@ -1,0 +1,76 @@
+name: Native module release
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            lsp: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            lsp: linux-arm64
+          - runner: macos-15
+            lsp: macos
+          - runner: macos-15-intel
+            lsp: macos
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned declaration checker
+        env:
+          LSP_PLATFORM: ${{ matrix.lsp }}
+        run: |
+          curl -fsSL "https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-$LSP_PLATFORM.zip" -o "$RUNNER_TEMP/lsp.zip"
+          unzip -q "$RUNNER_TEMP/lsp.zip" -d "$RUNNER_TEMP/lsp"
+          echo "$RUNNER_TEMP/lsp" >> "$GITHUB_PATH"
+      - name: Verify reflected API and unit tests
+        working-directory: native
+        run: cargo test --locked --no-default-features --lib
+      - name: Build and verify archive
+        working-directory: native
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 package.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 package.py
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toml-${{ matrix.runner }}
+          path: native/target/dist/toml-*
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: toml-*
+          path: dist
+          merge-multiple: true
+      - name: Attach verified archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
