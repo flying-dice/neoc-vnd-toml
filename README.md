@@ -5,6 +5,8 @@ The [standalone native module](native/README.md) loads with `require("toml")`. I
 ## Linked NeoC crate
 
 Implements `require("vnd:toml")` in the [NeoC Luau runtime](https://github.com/flying-dice/neoc).
+This crate is frozen until NeoC's native plugin cutover replaces it with the standalone module, and is
+then removed. See [the plan and the known differences](native/README.md#relation-to-the-linked-vndtoml-crate).
 The crate shares NeoC's Cargo workspace, toolchain and lockfile. NeoC tracks this repository at
 `crates/neoc-vm-vnd/toml`.
 
