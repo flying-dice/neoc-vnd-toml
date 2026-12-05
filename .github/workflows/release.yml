@@ -1,7 +1,8 @@
 name: Native module release
 
 # A pull request that touches the native module packages and verifies one Linux archive. The full
-# four-target matrix runs for a version tag (which publishes) and on manual dispatch.
+# four-target matrix runs on main, for a version tag (the only run that publishes) and on manual
+# dispatch.
 on:
   workflow_dispatch:
   pull_request:
@@ -9,6 +10,7 @@ on:
       - 'native/**'
       - '.github/workflows/release.yml'
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
