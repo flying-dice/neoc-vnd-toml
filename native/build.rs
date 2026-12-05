@@ -1,6 +1,12 @@
 // Native hosts compare this ABI marker before calling luaopen_toml. Read the
 // versions in the standalone crate's lockfile, as the NeoC loader does.
 fn main() {
+    // On macOS the cdylib resolves Luau's C API from the embedding executable at load time. Apply
+    // this to the cdylib alone, so test binaries and hosts still fail on a missing symbol.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-cdylib-link-arg=-undefined");
+        println!("cargo:rustc-cdylib-link-arg=dynamic_lookup");
+    }
     println!("cargo:rerun-if-changed=Cargo.lock");
     let lock: toml_parser::Table =
         toml_parser::from_str(include_str!("Cargo.lock")).expect("valid Cargo.lock");

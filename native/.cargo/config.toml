@@ -1,3 +1,0 @@
-# Resolve Luau C API symbols from the embedding executable when the module loads on macOS.
-[target.'cfg(target_os = "macos")']
-rustflags = ["-C", "link-args=-undefined dynamic_lookup"]
