@@ -46,3 +46,30 @@ Feature: Transfer a build queue between a TOML stream and a deployment tool
       | OpenResty| openresty| encode_pretty | true             |
       | native   | native   | encode_to     | false            |
       | OpenResty| openresty| encode_to     | false            |
+
+  # The native host must hand JSON shapes to the module unchanged: null is a value TOML cannot
+  # hold rather than a missing member, and an empty array stays an array. Raw bodies keep the
+  # nulls exactly as written.
+  Scenario: A null member or element is unsupported, not dropped, on native
+    Given url native + '/rpc'
+    And request '{"jsonrpc":"2.0","id":3,"method":"toml.encode","params":{"value":{"keep":1,"port":null}}}'
+    When method post
+    Then status 200
+    And match response == { jsonrpc: '2.0', id: 3, error: { code: -32000, message: 'Unsupported document' } }
+    Given url native + '/rpc'
+    And request '{"jsonrpc":"2.0","id":4,"method":"toml.encode","params":{"value":{"ports":[80,null]}}}'
+    When method post
+    Then status 200
+    And match response == { jsonrpc: '2.0', id: 4, error: { code: -32000, message: 'Unsupported document' } }
+
+  Scenario: An empty array stays an array and an empty object a table on native
+    Given url native + '/rpc'
+    And request '{"jsonrpc":"2.0","id":5,"method":"toml.encode","params":{"value":{"ports":[]}}}'
+    When method post
+    Then status 200
+    And match response == { jsonrpc: '2.0', id: 5, result: 'ports = []\n' }
+    Given url native + '/rpc'
+    And request '{"jsonrpc":"2.0","id":6,"method":"toml.encode","params":{"value":{"ports":{}}}}'
+    When method post
+    Then status 200
+    And match response == { jsonrpc: '2.0', id: 6, result: '[ports]\n' }

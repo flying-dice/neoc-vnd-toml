@@ -303,3 +303,21 @@ fn string_and_key_bytes_are_bounded() {
     .exec()
     .unwrap();
 }
+
+#[test]
+fn another_mlua_copys_array_marker_is_an_array() {
+    let lua = Lua::new();
+    lua.globals().set("toml", toml(&lua).unwrap()).unwrap();
+    lua.load(
+        r#"
+        -- A host links its own mlua, whose array metatable has the same shape as ours.
+        local marked = setmetatable({}, { __metatable = false })
+        assert(toml.encode({ ports = marked }) == "ports = []\n")
+        local other = setmetatable({}, { __metatable = false, kind = "list" })
+        assert(toml.encode({ ports = other }) == "[ports]\n")
+        assert(toml.encode({ ports = setmetatable({}, {}) }) == "[ports]\n")
+    "#,
+    )
+    .exec()
+    .unwrap();
+}

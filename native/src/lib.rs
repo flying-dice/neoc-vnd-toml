@@ -103,6 +103,15 @@ impl Budget {
     }
 }
 
+/// Whether `mt` marks its table as an array. The host and this module each link their own mlua,
+/// so each has its own array metatable. Accept ours, or any table shaped like mlua's: holding
+/// only `__metatable = false`.
+fn is_array_marker(mt: &Table, own: &Table) -> bool {
+    mt == own
+        || (mt.raw_get::<Value>("__metatable").ok() == Some(Value::Boolean(false))
+            && mt.pairs::<Value, Value>().count() == 1)
+}
+
 /// A short description of a value a reader or writer gave as its error.
 fn describe(value: &Value) -> String {
     value.to_string().unwrap_or_else(|err| err.to_string())
@@ -153,7 +162,9 @@ fn document_value(
             if let Err(err) = walked {
                 return Err(failure.unwrap_or(err.to_string()));
             }
-            let marked = depth > 0 && t.metatable().as_ref() == Some(array_mt);
+            let marked = depth > 0
+                && t.metatable()
+                    .is_some_and(|mt| is_array_marker(&mt, array_mt));
             if array.is_empty() && !(marked && map.is_empty()) {
                 Toml::Table(map)
             } else {
