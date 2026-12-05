@@ -81,7 +81,7 @@ fn codec_stages() {
                 document_value(
                     black_box(table.clone()),
                     0,
-                    &lua.array_metatable(),
+                    &ArrayMarkers::of(&lua),
                     &mut Budget::new(),
                 )
                 .unwrap(),
@@ -275,7 +275,7 @@ fn a_shared_sub_table_cannot_make_encoding_exponential() {
 fn string_and_key_bytes_are_bounded() {
     let lua = Lua::new();
     let doc: Value = lua.load(r#"return { k = "12345678" }"#).eval().unwrap();
-    let marker = lua.array_metatable();
+    let marker = ArrayMarkers::of(&lua);
     // One key byte and eight string bytes: nine fit, eight do not.
     let mut fits = Budget {
         values: 10,
@@ -305,16 +305,23 @@ fn string_and_key_bytes_are_bounded() {
 }
 
 #[test]
-fn another_mlua_copys_array_marker_is_an_array() {
+fn the_hosts_published_array_marker_is_an_array() {
     let lua = Lua::new();
+    // A host links its own mlua, so its array metatable is not ours; it publishes it by name.
+    let host_marker = lua.create_table().unwrap();
+    host_marker.raw_set("__metatable", false).unwrap();
+    lua.set_named_registry_value(HOST_ARRAY_METATABLE, &host_marker)
+        .unwrap();
+    lua.globals().set("host_array_mt", host_marker).unwrap();
     lua.globals().set("toml", toml(&lua).unwrap()).unwrap();
     lua.load(
         r#"
-        -- A host links its own mlua, whose array metatable has the same shape as ours.
-        local marked = setmetatable({}, { __metatable = false })
-        assert(toml.encode({ ports = marked }) == "ports = []\n")
-        local other = setmetatable({}, { __metatable = false, kind = "list" })
-        assert(toml.encode({ ports = other }) == "[ports]\n")
+        assert(toml.encode({ ports = setmetatable({}, host_array_mt) }) == "ports = []\n")
+        -- A dictionary whose metatable is hidden the usual way stays a table when emptied.
+        local settings = setmetatable({ workers = 2 }, { __metatable = false })
+        assert(toml.encode({ settings = settings }) == "[settings]\nworkers = 2\n")
+        settings.workers = nil
+        assert(toml.encode({ settings = settings }) == "[settings]\n")
         assert(toml.encode({ ports = setmetatable({}, {}) }) == "[ports]\n")
     "#,
     )

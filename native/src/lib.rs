@@ -103,13 +103,33 @@ impl Budget {
     }
 }
 
-/// Whether `mt` marks its table as an array. The host and this module each link their own mlua,
-/// so each has its own array metatable. Accept ours, or any table shaped like mlua's: holding
-/// only `__metatable = false`.
-fn is_array_marker(mt: &Table, own: &Table) -> bool {
-    mt == own
-        || (mt.raw_get::<Value>("__metatable").ok() == Some(Value::Boolean(false))
-            && mt.pairs::<Value, Value>().count() == 1)
+/// The registry entry where a host publishes the metatable that marks its arrays. The host and
+/// this module each link their own mlua, so each has its own array metatable; the registry is
+/// the one place both see.
+pub const HOST_ARRAY_METATABLE: &str = "neoc.array_metatable";
+
+/// The metatables that mark a table as an array: ours, and the one the host published.
+struct ArrayMarkers {
+    own: Table,
+    host: Option<Table>,
+}
+
+impl ArrayMarkers {
+    fn of(lua: &Lua) -> Self {
+        Self {
+            own: lua.array_metatable(),
+            host: lua
+                .named_registry_value(HOST_ARRAY_METATABLE)
+                .ok()
+                .flatten(),
+        }
+    }
+
+    /// Whether `mt` is one of the markers, by identity: a script's own metatable, even one hidden
+    /// with `__metatable = false`, never makes its table an array.
+    fn marks(&self, mt: &Table) -> bool {
+        *mt == self.own || self.host.as_ref() == Some(mt)
+    }
 }
 
 /// A short description of a value a reader or writer gave as its error.
@@ -123,7 +143,7 @@ fn describe(value: &Value) -> String {
 fn document_value(
     value: Value,
     depth: usize,
-    array_mt: &Table,
+    markers: &ArrayMarkers,
     budget: &mut Budget,
 ) -> std::result::Result<toml_parser::Value, String> {
     use toml_parser::Value as Toml;
@@ -142,7 +162,7 @@ fn document_value(
             let mut failure = None;
             let walked = t.for_each::<Value, Value>(|key, value| {
                 let entry =
-                    document_value(value, depth + 1, array_mt, budget).and_then(|item| match key {
+                    document_value(value, depth + 1, markers, budget).and_then(|item| match key {
                         Value::String(key) => {
                             let key = key.to_str().map_err(|_| "a key is not UTF-8".to_owned())?;
                             map.insert(budget.take_text(&key)?.to_owned(), item);
@@ -166,8 +186,7 @@ fn document_value(
             let empty_marked = array.is_empty()
                 && map.is_empty()
                 && depth > 0
-                && t.metatable()
-                    .is_some_and(|mt| is_array_marker(&mt, array_mt));
+                && t.metatable().is_some_and(|mt| markers.marks(&mt));
             if array.is_empty() && !empty_marked {
                 Toml::Table(map)
             } else {
@@ -414,7 +433,7 @@ impl Shape for Document {
 /// cannot hold is an `unsupported` error rather than an argument error.
 struct Input {
     table: Table,
-    array_mt: Table,
+    markers: ArrayMarkers,
 }
 
 impl Shape for Input {
@@ -428,7 +447,7 @@ impl FromLuaArg for Input {
         match value {
             Value::Table(table) => Ok(Self {
                 table,
-                array_mt: lua.array_metatable(),
+                markers: ArrayMarkers::of(lua),
             }),
             _ => Err("expected a document table".into()),
         }
@@ -460,7 +479,7 @@ fn parse(text: &str) -> std::result::Result<Document, api::DecodeError> {
 fn render(input: Input, pretty: bool) -> std::result::Result<String, api::EncodeError> {
     let unsupported = |reason: String| api::EncodeError::Unsupported { reason };
     let mut budget = Budget::new();
-    let doc = document_value(Value::Table(input.table), 0, &input.array_mt, &mut budget)
+    let doc = document_value(Value::Table(input.table), 0, &input.markers, &mut budget)
         .map_err(unsupported)?;
     serialize(&doc, pretty)
 }

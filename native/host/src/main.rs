@@ -3,7 +3,7 @@ mod streams;
 use std::{env, ffi::CStr, fs, io::Read, path::Path, time::Instant};
 
 use libloading::Library;
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use tiny_http::{Header, Method, Response, Server};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -42,6 +42,8 @@ fn open(file: &str) -> Result<(Library, Option<String>), String> {
 
 fn engine(granted: bool) -> mlua::Result<Lua> {
     let lua = Lua::new();
+    // This host's mlua has its own array metatable; publish it where native modules look for it.
+    lua.set_named_registry_value("neoc.array_metatable", lua.array_metatable())?;
     streams::install(&lua)?;
     let paths = env::var("LUA_CPATH").unwrap_or_default();
     let cached = lua.create_table()?;
