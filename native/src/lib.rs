@@ -162,10 +162,13 @@ fn document_value(
             if let Err(err) = walked {
                 return Err(failure.unwrap_or(err.to_string()));
             }
-            let marked = depth > 0
+            // Only an empty table needs the marker, so look up its metatable only then.
+            let empty_marked = array.is_empty()
+                && map.is_empty()
+                && depth > 0
                 && t.metatable()
                     .is_some_and(|mt| is_array_marker(&mt, array_mt));
-            if array.is_empty() && !(marked && map.is_empty()) {
+            if array.is_empty() && !empty_marked {
                 Toml::Table(map)
             } else {
                 array.sort_unstable_by_key(|(i, _)| *i);
