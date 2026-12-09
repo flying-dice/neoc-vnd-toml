@@ -9,11 +9,11 @@
   </picture>
 </a>
 
-Feature coverage measures Rust source lines executed through the Gherkin `.feature` files; unit coverage measures the same
-source lines independently through Rust unit tests; performance shows this module's measured timings against its
-reference. The dashboard is read from the repository's dedicated `metrics` branch, which the shared metrics publisher
-(an unreleased NeoC change) is to fill from CI artifacts; until that branch exists the images do not render. The CI badge
-above is live.
+Feature coverage measures Rust source lines executed through the Gherkin `.feature` files; unit coverage measures the
+same source lines independently through Rust unit tests; performance shows this module's measured timings against its
+reference. The dashboard is read from the repository's dedicated `metrics` branch, which the shared native-module CI
+workflow updates after each push or manual run on `main`; a measurement that CI could not collect is shown as
+unavailable. The CI badge above is live.
 
 TOML 1.1 documents for [NeoC](https://github.com/flying-dice/neoc), over the [toml](https://crates.io/crates/toml)
 crate, as a native module: a shared library (`neoc-toml.so`, `.dylib` on macOS) that `neoc` loads with
@@ -96,9 +96,9 @@ curl -fsSLO "$u/$a" && curl -fsSLO "$u/$a.sha256" && shasum -a 256 -c "$a.sha256
 Nothing is unpacked unless both downloads succeed and `shasum` prints `OK`. Alias the library in your project's
 `.luaurc` (`{ "aliases": { "toml": "./native/toml" } }`), require it as `require("@toml")`, and grant it by its library
 name, in the project's `neoc.json` (`{ "allow": ["toml"] }`) or on the command line: `neoc run --allow toml main.luau`.
-The older bare-name lookup (`require("toml")` with `LUA_CPATH`) still works in NeoC v0.3.0 but is deprecated and retired
+The older bare-name lookup (`require("toml")` with `LUA_CPATH`) still works in NeoC v0.3.1 but is deprecated and retired
 after it. Don't commit `native/`. Native modules aren't supported on Windows.
-[NeoC's native-modules guide for v0.3.0](https://github.com/flying-dice/neoc/blob/v0.3.0/_docs/native-modules/neoc.md)
+[NeoC's native-modules guide for v0.3.1](https://github.com/flying-dice/neoc/blob/v0.3.1/_docs/native-modules/neoc.md)
 has the rest.
 
 **What the grant means.** A native library has the process's full power: a script that holds `toml` can do anything the
@@ -125,7 +125,7 @@ This repository carried two earlier forms of the module, and their code is in gi
 - **the standalone `toml` library**, released as `toml-<version>-<target>.tar.gz` (`toml.so`, a `LUA_CPATH` lookup, a
   checked ABI marker of `neoc-module/1 luau/740 mlua/0.12.2`).
 
-This version is the standalone library's API on NeoC v0.3.0's module SDK, so it is the standalone library's behaviour,
+This version is the standalone library's API on NeoC v0.3.1's module SDK, so it is the standalone library's behaviour,
 which differs from `vnd:toml` on purpose (the differences are the old repository's, kept):
 
 | | `vnd:toml` | this module |
@@ -151,7 +151,7 @@ Every check runs in the neoc module kit, the image of the NeoC version this modu
 root. It builds what it tests and writes reports to `bench/out/`:
 
 ```sh
-kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.0 "$@"; }
+kit() { docker run --rm -v "$PWD:/work" -v neoc-kit-cache:/cache ghcr.io/flying-dice/neoc-module-kit:0.3.1 "$@"; }
 kit doctor --strict             # the pins and the DRY rules, as CI checks them; builds nothing
 kit spec                        # bench against tinytoml, then every feature against the built library
 kit spec --coverage --no-bench  # feature coverage, through the features alone
@@ -181,9 +181,9 @@ change a module (the story first, baselines before, numbers after), and
 
 ## NeoC version
 
-This module builds against NeoC v0.3.0, pinned in four places that the kit refuses to see differ: `neoc-module` and
-`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.0"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.0`
-with `neoc: 0.3.0`), `release.yml` (`native-module-release.yml@v0.3.0` with `neoc: 0.3.0`) and the kit image (`:0.3.0`,
+This module builds against NeoC v0.3.1, pinned in four places that the kit refuses to see differ: `neoc-module` and
+`neoc-module-spec` in `Cargo.toml` (`tag = "v0.3.1"`, locked in `Cargo.lock`), `ci.yml` (`native-module-ci.yml@v0.3.1`
+with `neoc: 0.3.1`), `release.yml` (`native-module-release.yml@v0.3.1` with `neoc: 0.3.1`) and the kit image (`:0.3.1`,
 above). To move to a newer NeoC, change all of them together and run `cargo update -p neoc-module -p neoc-module-spec`,
 then regenerate the declarations and run every check.
 
