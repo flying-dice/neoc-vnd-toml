@@ -1,0 +1,16 @@
+# The module kit's view of toml: benched under neoc against tinytoml, the pure-Lua TOML 1.1 parser and encoder, under
+# OpenResty's LuaJIT. Paths are relative to this file.
+
+[module]
+name = "toml"          # the require and grant name
+path = ".."            # its cargo project
+
+[bench]                 # bench.lua, 8 trials (the kit's defaults)
+max_ratio = 1.5         # fail: more than 50% slower than the reference
+warn_ratio = 1.1        # warn: more than 10% slower
+
+[[reference]]
+name = "tinytoml"
+kind = "lua"           # plain Lua sources at a pinned git revision, as published (tinytoml 1.0.1, MIT)
+git = "https://github.com/FourierTransformer/tinytoml"
+rev = "a23de19889b0e21bbbf661b9270b1146e99d6fac"
