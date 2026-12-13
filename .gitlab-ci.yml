@@ -1,0 +1,9 @@
+include:
+  - component: $CI_SERVER_FQDN/flying-dice/agent-review/agent-review@1.2.0
+
+smoke:
+  image: node:24-bookworm-slim
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node --version
