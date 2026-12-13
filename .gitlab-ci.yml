@@ -1,5 +1,5 @@
 include:
-  - component: $CI_SERVER_FQDN/flying-dice/agent-review/agent-review@1.2.0
+  - component: $CI_SERVER_FQDN/flying-dice/barricade/barricade@2.0.0
 
 smoke:
   image: node:24-bookworm-slim
